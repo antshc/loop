@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from pathlib import Path
 from threading import enumerate as threads
 from unittest.mock import Mock
 
@@ -10,6 +12,7 @@ import pytest
 pytest.importorskip("opentelemetry.sdk")
 
 from loop.observe import otel  # noqa: E402
+from loop.observe.values import AgentRunRecord, ToolCall  # noqa: E402
 from opentelemetry.sdk.metrics import MeterProvider  # noqa: E402
 from opentelemetry.sdk.metrics.export import (  # noqa: E402
     MetricExporter,
@@ -17,7 +20,10 @@ from opentelemetry.sdk.metrics.export import (  # noqa: E402
     PeriodicExportingMetricReader,
 )
 from opentelemetry.sdk.trace import TracerProvider  # noqa: E402
-from opentelemetry.sdk.trace.export import BatchSpanProcessor  # noqa: E402
+from opentelemetry.sdk.trace.export import (  # noqa: E402
+    BatchSpanProcessor,
+    SimpleSpanProcessor,
+)
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (  # noqa: E402
     InMemorySpanExporter,
 )
@@ -147,3 +153,44 @@ def test_a_flush_failure_still_shuts_down_every_owned_provider(owned):
         observer.close()
     for provider in owned:
         provider.shutdown.assert_called_once()
+
+
+def test_a_raw_string_tool_input_exports_verbatim_and_the_agent_span_ends():
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    observer = otel.OtlpObserver(
+        tracer_provider=provider, meter_provider=MeterProvider(), capture_content=True
+    )
+    now = datetime.now(UTC)
+    patch = "*** Begin Patch\n*** End Patch"
+    tools = (
+        ToolCall("1", "apply_patch", patch, "ok", True, now, now),
+        ToolCall("2", "bash", {"command": "ls"}, "ok", True, now, now),
+    )
+    observer.agent_run(
+        AgentRunRecord(
+            cli="copilot",
+            session="s",
+            native_id=None,
+            cwd=Path("."),
+            started_at=now,
+            ended_at=now,
+            exit_code=0,
+            error=None,
+            model=None,
+            reasoning_effort=None,
+            usage=None,
+            tools=tools,
+            prompt="prompt",
+            output="output",
+        )
+    )
+
+    arguments = {
+        span.name: span.attributes.get("gen_ai.tool.call.arguments")
+        for span in exporter.get_finished_spans()
+    }
+    assert arguments["execute_tool apply_patch"] == patch
+    assert arguments["execute_tool bash"] == '{"command": "ls"}'
+    assert "invoke_agent copilot" in arguments

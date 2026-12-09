@@ -166,7 +166,7 @@ class OtlpObserver:
             "loop.tool.ok": tool.ok,
         }
         if self._capture_content:
-            attributes["gen_ai.tool.call.arguments"] = json.dumps(dict(tool.arguments))
+            attributes["gen_ai.tool.call.arguments"] = _arguments_text(tool.arguments)
             attributes["gen_ai.tool.call.result"] = tool.result
         span = tracer.start_span(
             f"execute_tool {tool.name}",
@@ -224,6 +224,13 @@ class OtlpObserver:
         )
         self._aiu.add(usage.total_aiu, shared)
         self._premium_requests.add(usage.premium_requests, shared)
+
+
+def _arguments_text(arguments: Mapping[str, object] | str) -> str:
+    # Freeform tools such as `apply_patch` log their input as a raw string.
+    if isinstance(arguments, str):
+        return arguments
+    return json.dumps(dict(arguments), default=str)
 
 
 def _usage_attributes(usage: Usage) -> dict[str, object]:

@@ -40,7 +40,7 @@ class ToolCall:
 
     call_id: str
     name: str
-    arguments: Mapping[str, object]
+    arguments: Mapping[str, object] | str
     result: str
     ok: bool
     started_at: datetime
