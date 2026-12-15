@@ -225,7 +225,7 @@ python3 -m pip install -r skills/babysit/requirements.txt
 python3 skills/babysit/scripts/start.py https://github.com/owner/repo/pull/123
 ```
 
-The launcher prints the PID and log path after startup. The process monitors one PR through blocks and clarification, then exits when GitHub reports it closed or merged. Use `--config /absolute/path/to/config.json` for another settings file. Install the compatible Loop package and authenticate `gh` and the agent CLI before starting.
+The launcher prints the PID and log path after startup. The process monitors one PR through blocks and clarification, then exits when GitHub reports it closed or merged. A layer of a `gh stack` stack starts stack mode: the process babysits each open layer bottom-up, restacks the next one onto the trunk after a merge, and closes the aggregate PR (`--aggregate URL` or its implement marker) once every layer merged; see [babysit settings](skills/babysit/README.md#behavior). Use `--config /absolute/path/to/config.json` for another settings file. Install the compatible Loop package and authenticate `gh` and the agent CLI before starting.
 
 The root `skills/` folder is the source for `gh skill` installation, not an automatically loaded Copilot project-skill directory. After publishing this branch, install the babysit skill into your preferred agent host:
 

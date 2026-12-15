@@ -228,11 +228,63 @@ def test_supervisor_watches_a_blocked_pr_until_it_closes(
     stop = FastStop()
     ready = tmp_path / "ready"
 
-    assert supervise.supervise(PR, tmp_path / "settings.json", ready, stop) == 0
+    assert supervise.watch(PR, tmp_path / "settings.json", ready, stop) == "CLOSED"
     assert ready.exists()
     assert len(launched) == 1
     assert launched[0][-2:] == ["--pr", PR]
     assert stop.waited == [5]
+
+
+@pytest.mark.parametrize("second", ["MERGED", "CLOSED"])
+def test_supervisor_babysits_stack_layers_bottom_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """Each open layer is promoted and watched in order; the aggregate closes after the last merge."""
+    from software_factory.workflows.pr_babysit.settings import Settings
+
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "babysit"))
+    stack = importlib.import_module("stack")
+
+    def layer(number: int, state: str, base: str) -> object:
+        url = f"https://github.com/antshc/loop/pull/{number}"
+        return stack.Layer(number, url, state, True, base, f"l{number}", "")
+
+    def chain(first: str, second_state: str) -> object:
+        layers = (layer(1, first, "main"), layer(2, second_state, "l1"))
+        return stack.Stack("antshc/loop", "main", layers, PR)
+
+    settings = SimpleNamespace(
+        state_dir=tmp_path / "state",
+        interval=5,
+        repository=lambda _: SimpleNamespace(path=tmp_path, ignored_checks=()),
+    )
+    monkeypatch.setattr(Settings, "load", lambda _: settings)
+    monkeypatch.setattr(supervise, "load_factory", lambda: None)
+    reads = iter(
+        [chain("OPEN", "OPEN"), chain("OPEN", "OPEN"), chain("MERGED", "OPEN")]
+        + [chain("MERGED", "MERGED")]
+    )
+    monkeypatch.setattr(supervise, "read_stack", lambda *_: next(reads))
+    outcomes = iter(["MERGED", second])
+    watched: list[str] = []
+    monkeypatch.setattr(
+        supervise, "watch", lambda url, *_: watched.append(url) or next(outcomes)
+    )
+    promoted: list[int] = []
+    monkeypatch.setattr(
+        stack, "promote", lambda found, item, path: promoted.append(item.number) or []
+    )
+    closed: list[str] = []
+    monkeypatch.setattr(
+        stack, "close_aggregate", lambda found: closed.append(found.aggregate) or True
+    )
+    ready = tmp_path / "ready"
+
+    code = supervise.supervise(PR, tmp_path / "settings.json", ready, threading.Event())
+
+    assert ready.exists() and promoted == [1, 2]
+    assert [url.rsplit("/", 1)[1] for url in watched] == ["1", "2"]
+    assert (code, closed) == ((0, [PR]) if second == "MERGED" else (1, []))
 
 
 @pytest.mark.parametrize("failure_at", [1, 2, 3])
@@ -295,8 +347,8 @@ def test_supervisor_retries_github_outage(
     monkeypatch.setattr(stop, "wait", wait)
 
     assert (
-        supervise.supervise(PR, tmp_path / "settings.json", tmp_path / "ready", stop)
-        == 0
+        supervise.watch(PR, tmp_path / "settings.json", tmp_path / "ready", stop)
+        == "CLOSED"
     )
     assert len(launches) == (2 if failure_at == 3 else 1)
     assert waits.count(5) >= 3
@@ -360,6 +412,7 @@ def test_launcher_detaches_and_reports_only_after_ready(
     monkeypatch.setattr(Settings, "load", lambda _: settings)
     monkeypatch.setattr(start, "load_factory", lambda: None)
     monkeypatch.setattr(start, "pr_state", lambda _: "OPEN")
+    monkeypatch.setattr(start, "describe_stack", lambda *_: None)
     spawn_options: dict[str, object] = {}
 
     class Process:

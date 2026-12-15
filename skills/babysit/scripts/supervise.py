@@ -1,4 +1,4 @@
-"""Keep one explicit pull request under maintenance until GitHub closes it."""
+"""Keep one explicit pull request, or every layer of its stack bottom-up, under maintenance until GitHub closes it."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)/?")
 LOGGER = logging.getLogger("babysit.skill")
@@ -90,9 +91,118 @@ def python_environment() -> dict[str, str]:
     return result
 
 
-def supervise(url: str, config: Path, ready: Path, stop: threading.Event) -> int:
-    """Run the existing workflow, waiting through blocked work until PR closure."""
+def mark_ready(ready: Path) -> None:
+    """Tell the launcher that startup succeeded."""
+    if not ready.exists():
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text("ready\n", encoding="utf-8")
+
+
+def read_stack(
+    slug: str,
+    number: int,
+    aggregate: str | None,
+    trunk: str | None,
+    stop: threading.Event,
+    interval: float,
+) -> Any:
+    """Read the stack chain, waiting through temporary GitHub outages."""
+    import stack as stacks
+
+    from software_factory.workflows.pr_babysit.connectivity import github_unavailable
+
+    while not stop.is_set():
+        try:
+            return stacks.read(slug, number, aggregate, trunk)
+        except subprocess.CalledProcessError as exception:
+            detail = exception.stderr or exception.stdout or str(exception)
+            if not github_unavailable(detail):
+                raise
+        except subprocess.TimeoutExpired as exception:
+            detail = str(exception)
+        LOGGER.warning(
+            "GitHub stack read failed; retrying in %ss: %s", interval, detail.strip()
+        )
+        stop.wait(interval)
+    return None
+
+
+def supervise(
+    url: str,
+    config: Path,
+    ready: Path,
+    stop: threading.Event,
+    aggregate: str | None = None,
+    trunk: str | None = None,
+) -> int:
+    """Babysit a lone PR, or each open layer of its stack bottom-up until every layer merged."""
     load_factory()
+    import stack as stacks
+    from loop.software_factory.infrastructure.state import process_lock
+
+    from software_factory.workflows.pr_babysit.settings import Settings
+
+    slug, number = parse_pr(url)
+    settings = Settings.load(config)
+    repository = settings.repository(slug)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    found = read_stack(slug, number, aggregate, trunk, stop, settings.interval)
+    if found is None:
+        return 130
+    if not found.stacked:
+        outcome = watch(url, config, ready, stop)
+        return 0 if isinstance(outcome, str) else outcome
+    lock = (
+        settings.state_dir
+        / "skill-runs"
+        / slug
+        / f"stack-{found.layers[0].number}.lock"
+    )
+    with process_lock(lock):
+        mark_ready(ready)
+        while not stop.is_set():
+            found = read_stack(
+                slug,
+                found.layers[-1].number,
+                found.aggregate,
+                found.trunk,
+                stop,
+                settings.interval,
+            )
+            if found is None:
+                return 130
+            reason = stacks.blocker(found)
+            if reason:
+                LOGGER.error("Stack stopped: %s", reason)
+                return 1
+            layer = found.current
+            if layer is None:
+                closed = stacks.close_aggregate(found)
+                LOGGER.info(
+                    "Every stack layer merged%s",
+                    f"; closed aggregate {found.aggregate}" if closed else "",
+                )
+                return 0
+            position = found.layers.index(layer) + 1
+            actions = stacks.promote(found, layer, repository.path)
+            LOGGER.info(
+                "Stack layer %s/%s: %s %s",
+                position,
+                len(found.layers),
+                layer.url,
+                ", ".join(actions) or "ready",
+            )
+            outcome = watch(layer.url, config, ready, stop)
+            if isinstance(outcome, int):
+                return outcome
+            if outcome == "CLOSED":
+                LOGGER.error("Stack layer closed without merging: %s", layer.url)
+                return 1
+        return 130
+
+
+def watch(url: str, config: Path, ready: Path, stop: threading.Event) -> str | int:
+    """Run the existing workflow on one PR until GitHub closes it; returns its final state or an exit code."""
     from loop.software_factory.infrastructure.ledger import Ledger
     from loop.software_factory.infrastructure.state import process_lock
 
@@ -102,8 +212,6 @@ def supervise(url: str, config: Path, ready: Path, stop: threading.Event) -> int
 
     slug, number = parse_pr(url)
     settings = Settings.load(config)
-    settings.repository(slug)
-    settings.state_dir.mkdir(parents=True, exist_ok=True)
     work = work_of(settings, slug, number)
     ledger = Ledger(settings.ledger_root)
     lock = settings.state_dir / "skill-runs" / slug / f"{number}.lock"
@@ -113,11 +221,10 @@ def supervise(url: str, config: Path, ready: Path, stop: threading.Event) -> int
             if state is None:
                 return 130
             if state != "OPEN":
-                LOGGER.info("PR closed: %s", url)
-                return 0
+                LOGGER.info("PR %s: %s", state.lower(), url)
+                return state
             if not ready.exists():
-                ready.parent.mkdir(parents=True, exist_ok=True)
-                ready.write_text("ready\n", encoding="utf-8")
+                mark_ready(ready)
                 LOGGER.info("Watching %s until closed or merged", url)
             command = [
                 sys.executable,
@@ -143,8 +250,8 @@ def supervise(url: str, config: Path, ready: Path, stop: threading.Event) -> int
             if state is None:
                 return 130
             if state != "OPEN":
-                LOGGER.info("PR closed: %s", url)
-                return 0
+                LOGGER.info("PR %s: %s", state.lower(), url)
+                return state
             status = ledger.status(NAME, work.id)
             if status is None or status.status not in ("handed_off", "held", "idle"):
                 LOGGER.error(
@@ -166,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr", required=True)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--ready", type=Path, required=True)
+    parser.add_argument("--aggregate")
+    parser.add_argument("--trunk")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     stop = threading.Event()
@@ -178,7 +287,14 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     try:
-        return supervise(args.pr, args.config.resolve(), args.ready.resolve(), stop)
+        return supervise(
+            args.pr,
+            args.config.resolve(),
+            args.ready.resolve(),
+            stop,
+            args.aggregate,
+            args.trunk,
+        )
     except (OSError, ValueError, subprocess.SubprocessError) as exception:
         LOGGER.error("Babysit supervisor stopped: %s", exception)
         return 1

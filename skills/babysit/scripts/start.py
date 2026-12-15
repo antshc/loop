@@ -1,4 +1,4 @@
-"""Launch one detached PR babysitter from the generated skill bundle."""
+"""Launch one detached PR or PR-stack babysitter from the generated skill bundle."""
 
 from __future__ import annotations
 
@@ -43,7 +43,27 @@ def run_id() -> str:
     return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
 
 
-def launch(url: str, config: Path) -> tuple[int, Path]:
+def describe_stack(url: str, aggregate: str | None, trunk: str | None) -> str | None:
+    """Name the stack layers bottom-up, or None for a lone PR."""
+    import stack as stacks
+
+    slug, number = parse_pr(url)
+    found = stacks.read(slug, number, aggregate, trunk)
+    reason = stacks.blocker(found)
+    if reason:
+        raise ValueError(reason)
+    if not found.stacked:
+        return None
+    layers = " -> ".join(
+        f"#{layer.number} {layer.state.lower()}" for layer in found.layers
+    )
+    tail = f"; aggregate {found.aggregate}" if found.aggregate else ""
+    return f"{found.trunk} <- {layers}{tail}"
+
+
+def launch(
+    url: str, config: Path, aggregate: str | None = None, trunk: str | None = None
+) -> tuple[int, Path]:
     """Start a new process and confirm that it holds the PR's monitor lock."""
     load_factory()
     from software_factory.workflows.pr_babysit.settings import Settings
@@ -57,6 +77,9 @@ def launch(url: str, config: Path) -> tuple[int, Path]:
         )
     if pr_state(url) != "OPEN":
         raise ValueError(f"PR is already closed or merged: {url}")
+    described = describe_stack(url, aggregate, trunk)
+    if described:
+        print(f"Stack: {described}")
     from aspire import ensure_dashboard
 
     dashboard = ensure_dashboard(
@@ -77,6 +100,8 @@ def launch(url: str, config: Path) -> tuple[int, Path]:
         str(config),
         "--ready",
         str(ready),
+        *(("--aggregate", aggregate) if aggregate else ()),
+        *(("--trunk", trunk) if trunk else ()),
     ]
     with log.open("ab") as output:
         process = subprocess.Popen(
@@ -106,9 +131,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", help="https://github.com/owner/repo/pull/123")
     parser.add_argument("--config", type=Path)
+    parser.add_argument(
+        "--aggregate",
+        help="aggregate PR URL to close after every stack layer merges; default: its implement marker",
+    )
+    parser.add_argument(
+        "--trunk",
+        help="stack trunk branch when no aggregate PR exists; enables stack mode for a manual gh stack",
+    )
     args = parser.parse_args(argv)
     try:
-        pid, log = launch(args.pr, config_path(args.config))
+        pid, log = launch(args.pr, config_path(args.config), args.aggregate, args.trunk)
     except (OSError, ValueError, subprocess.SubprocessError) as exception:
         print(f"Could not start babysit: {exception}", file=sys.stderr)
         return 1
