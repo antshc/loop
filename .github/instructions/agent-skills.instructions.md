@@ -35,7 +35,7 @@ Register every new plugin in [marketplace.json](../plugin/marketplace.json) in t
 
 ## Skill invocation
 
-Call a skill as a verb (Use, Run, Follow), the exact plain `skill-name` without a leading `/`, and 3–5 context words taken from the skill's description (its trigger terms) to strengthen triggering, e.g. *Use `github`: stacks, pull requests, checks.* No "load and follow" boilerplate; do not copy the description. Wrap the whole phrase in *italics*.
+Call a skill as a verb (Use, Run, Follow), the exact plain `skill-name` without a leading `/`, and 3–5 context words taken from the skill's description (its trigger terms) to strengthen triggering, e.g. *Use `github`: stacks, pull requests, checks.* When the skill indexes principles or rules, also name every required item; names extend the call beyond the 3–5 words. No "load and follow" boilerplate; do not copy the description. Wrap the whole phrase in *italics*.
 
 ## Subagents
 
