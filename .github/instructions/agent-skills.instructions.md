@@ -35,11 +35,7 @@ Register every new plugin in [marketplace.json](../plugin/marketplace.json) in t
 
 ## Skill invocation
 
-Reference the exact plain `skill-name` without a leading `/`, immediately followed by the word `skill` (e.g. `` `fetch-page` skill ``). Wording may use run, follow, use, load, or equivalent prose; do not enforce one verb.
-
-Every skill invocation **MUST** include 3–6 distinctive keywords from the invoked skill's description to strengthen triggering. Do not copy the full description.
-
-Wrap the whole invocation phrase in *italics* to mark it visibly. Example: *Run `fetch-page` skill to fetch the Confluence page as Markdown.*
+Call a skill as a verb (Use, Run, Follow), the exact plain `skill-name` without a leading `/`, and 3–5 context words taken from the skill's description (its trigger terms) to strengthen triggering, e.g. *Use `github`: stacks, pull requests, checks.* No "load and follow" boilerplate; do not copy the description. Wrap the whole phrase in *italics*.
 
 ## Subagents
 
@@ -77,7 +73,7 @@ Prefer Python over shell-specific scripts for cross-platform automation. Use the
 | Syntax | Meaning | Example |
 |---|---|---|
 | **bold** | Required rule, label, warning | **Required:** Run tests. |
-| *italic* | Skill invocation phrase | *Run `fetch-page` skill to fetch the Confluence page as Markdown.* |
+| *italic* | Skill invocation phrase | *Use `fetch-page`: Confluence page, Markdown, fetch.* |
 | `camelCase` | Agent-resolved conceptual value | Resolve `camelCase` from Git. |
 | `camelCase := instruction` | Runtime assignment | `NAME := generate unique kebab-case name` |
 | `{{camelCase}}` | Replaced placeholder | `reports/{{camelCase}}.md` |
