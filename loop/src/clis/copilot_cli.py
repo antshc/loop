@@ -15,7 +15,7 @@ from ..run import AgentRequest, RunContext
 from ..sessions import CliOutcome, NativeHandle, Resume, SessionName, Start, Turn
 from .base import AgentProfile
 from .permissions import Permissions, has_permission_args
-from .transport import CopilotText, Transport
+from .transport import CopilotJson, Transport
 
 
 class CopilotCli:
@@ -39,7 +39,8 @@ class CopilotCli:
         self,
         args: tuple[str, ...] = ("--autopilot", "--allow-all", "--no-ask-user"),
         *,
-        transport: Transport = CopilotText(),
+        # Text mode renders Markdown: it wraps lines and adds links, corrupting JSON replies.
+        transport: Transport = CopilotJson(),
     ) -> None:
         self._args = args
         self.transport = transport

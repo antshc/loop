@@ -58,6 +58,10 @@ class CopilotJson:
                 continue
             if event.get("type") == "assistant.message_delta":
                 parts.append(event.get("data", {}).get("deltaContent", ""))
+            elif event.get("type") == "session.task_complete":
+                # An autopilot agent may deliver its whole reply here.
+                if summary := event.get("data", {}).get("summary"):
+                    parts.append(f"\n{summary}")
             elif event.get("type") == "result":
                 session_id = event.get("sessionId")
                 exit_code = event.get("exitCode")

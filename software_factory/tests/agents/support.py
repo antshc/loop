@@ -25,7 +25,8 @@ class ScriptedRunner:
         self.requests.append(request)
         if self.error is not None:
             raise self.error
-        return profile.cli.parse(self.output, turn, self.exit_code)
+        stdout = profile.cli.transport.encode(self.output, None)
+        return profile.cli.parse(stdout, turn, self.exit_code)
 
 
 def run_agent(
