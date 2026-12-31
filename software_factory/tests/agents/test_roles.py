@@ -330,9 +330,9 @@ def test_the_address_profile_denies_publication_and_carries_its_instructions_and
     profile = runner.profiles[0]
     assert (profile.name, profile.timeout_sec) == ("address", 1800)
     assert profile.permissions.deny_tools == (
-        "shell(git commit*)",
-        "shell(git push*)",
-        "shell(gh*)",
+        "shell(git commit)",
+        "shell(git push)",
+        "shell(gh:*)",
     )
     assert "Handle review feedback" in profile.instructions
 

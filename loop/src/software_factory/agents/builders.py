@@ -15,7 +15,7 @@ from .prompts import PromptError, placeholders, render
 
 # Native denials reinforce prompts for roles whose Python caller owns publication; agents still run with host-user permissions.
 PUBLICATION_DENIED = Permissions(
-    deny_tools=("shell(git commit*)", "shell(git push*)", "shell(gh*)")
+    deny_tools=("shell(git commit)", "shell(git push)", "shell(gh:*)")
 )
 
 
