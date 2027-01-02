@@ -5,14 +5,38 @@ remote_url=$2
 remote_refs_loaded=false
 remote_exclusions=
 
+# VS Code windows and GUI clients often run hooks with a PATH that lacks user install dirs.
+find_gitleaks() {
+    if [ -n "${GITLEAKS:-}" ]; then
+        set -- "$GITLEAKS"
+    else
+        set -- "$(git config --type=path --get hooks.gitleaks)" \
+            "$(command -v gitleaks)" \
+            "${HOME:-}/.local/bin/gitleaks" \
+            "${HOME:-}/go/bin/gitleaks" \
+            /usr/local/bin/gitleaks \
+            /opt/homebrew/bin/gitleaks \
+            /home/linuxbrew/.linuxbrew/bin/gitleaks
+    fi
+    for candidate; do
+        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+gitleaks=$(find_gitleaks) || gitleaks=
+
 while read -r local_ref local_sha remote_ref remote_sha; do
     case "$local_sha" in
         *[!0]*) ;;
         *) continue ;;
     esac
 
-    if ! command -v gitleaks >/dev/null 2>&1; then
-        printf 'Gitleaks is required to push; install it and add it to PATH.\n' >&2
+    if [ -z "$gitleaks" ]; then
+        printf 'Gitleaks is required to push; install it or set git config hooks.gitleaks.\n' >&2
         exit 1
     fi
     if ! git cat-file -e "$local_sha^{commit}" </dev/null 2>/dev/null; then
@@ -50,5 +74,5 @@ EOF
     fi
 
     printf 'Gitleaks: scanning commits for %s\n' "$remote_ref" >&2
-    gitleaks git --log-opts="$log_opts" --redact=100 --no-banner --no-color --exit-code=1 . </dev/null
+    "$gitleaks" git --log-opts="$log_opts" --redact=100 --no-banner --no-color --exit-code=1 . </dev/null
 done

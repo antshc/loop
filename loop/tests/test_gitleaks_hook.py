@@ -236,10 +236,47 @@ def test_remote_discovery_failure_scans_full_history(
     assert "Could not list remote refs" in result.stderr
 
 
+def test_scanner_outside_path_is_discovered(tmp_path: Path) -> None:
+    git = shutil.which("git")
+    assert git
+    git_dir = str(Path(git).parent)
+    if shutil.which("gitleaks", path=git_dir):
+        pytest.skip("Gitleaks is installed next to git")
+    scanner = tmp_path / ".local" / "bin" / "gitleaks"
+    scanner.parent.mkdir(parents=True)
+    scanner.write_text("#!/bin/sh\necho discovered-scanner >&2\nexit 1\n")
+    scanner.chmod(0o755)
+    env = {
+        "PATH": git_dir,
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    repo = tmp_path / "repo"
+    _git(tmp_path, env, "init", str(repo))
+    _git(repo, env, "config", "user.name", "Hook Test")
+    _git(repo, env, "config", "user.email", "hook-test@example.invalid")
+    _commit(repo, env, "content\n", "initial")
+    commit = _git(repo, env, "rev-parse", "HEAD").stdout.strip()
+
+    result = subprocess.run(
+        [str(HOOK), "origin", str(tmp_path / "missing.git")],
+        cwd=repo,
+        env=env,
+        input=f"refs/heads/main {commit} refs/heads/main {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "discovered-scanner" in result.stderr
+
+
 def test_missing_scanner_blocks_push_but_allows_deletion(tmp_path: Path) -> None:
     zeros = "0" * 40
     commit = "1" * 40
-    env = {"PATH": str(tmp_path)}
+    env = {"PATH": str(tmp_path), "GITLEAKS": str(tmp_path / "missing")}
 
     push = subprocess.run(
         [str(HOOK), "origin", "unused"],

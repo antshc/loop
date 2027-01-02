@@ -216,7 +216,10 @@ The pre-commit hook copies factory `src/pull_requests/`, `src/github.py`, the `p
 The pre-push hook scans outgoing commit diffs with Gitleaks and blocks a push if it
 finds secrets or Gitleaks is unavailable. For new refs, it excludes history already
 advertised by the remote; if remote refs cannot be listed, it scans the full history.
-Uncommitted changes are not scanned.
+Uncommitted changes are not scanned. The hook looks for Gitleaks in
+`git config hooks.gitleaks`, then `PATH`, `~/.local/bin`, `~/go/bin`,
+`/usr/local/bin` and Homebrew directories; `GITLEAKS=/path/to/gitleaks` overrides
+all of these, without fallback.
 
 To babysit one PR in the background, configure its checkout, build and test commands in `.loop/pr-babysit.json` (see the [example settings](software_factory/workflows/pr_babysit/settings.example.json)), then run:
 
